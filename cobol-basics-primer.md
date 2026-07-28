@@ -1,415 +1,260 @@
 # COBOL Basics: A Primer for Total Beginners
 
-This is the "how does this language actually work" companion to the other two files (`safe-cobol-programming.md` and `sql-injection-in-cobol.md`). It covers program structure, declaring/initializing variables, writing "functions," importing shared code, running SQL, and how you actually compile and run a COBOL program.
+This primer builds on the original topics and adds the missing pieces that almost every beginner runs into once they start reading real COBOL programs. Each section explains the idea in plain language first, then shows a short example.
 
-## 1. The four divisions — every COBOL program has this shape
+---
 
-A COBOL source file is split into up to four **divisions**, always in this order. Think of them as: *who am I* / *what's my environment* / *what data do I use* / *what do I actually do*.
+## 1. Arrays (the OCCURS clause)
 
-```cobol
-       IDENTIFICATION DIVISION.
-       PROGRAM-ID. HELLO-WORLD.
+Business programs are full of tables of data: a list of customers, a list of products, a list of daily totals. COBOL builds these tables using OCCURS.
 
-       ENVIRONMENT DIVISION.
-       INPUT-OUTPUT SECTION.
-       FILE-CONTROL.
-           *> file assignments go here (see Section 8)
+```
+01 WS-CUSTOMERS.
+   05 WS-CUSTOMER OCCURS 100 TIMES.
+      10 WS-CUST-ID     PIC 9(6).
+      10 WS-CUST-NAME   PIC X(30).
 
-       DATA DIVISION.
-       WORKING-STORAGE SECTION.
-           *> variable declarations go here
-
-       PROCEDURE DIVISION.
-           *> your actual logic (statements) go here
-           DISPLAY "Hello, world!".
-           STOP RUN.
+01 WS-IDX PIC 9(3).
 ```
 
-- **IDENTIFICATION DIVISION** — just names the program (`PROGRAM-ID`). Minimal, mandatory.
-- **ENVIRONMENT DIVISION** — describes the outside world: which files are attached to which physical names, what hardware/OS quirks apply. Optional if the program doesn't touch files.
-- **DATA DIVISION** — every variable the program will use is declared here (mainly in `WORKING-STORAGE SECTION`), before any logic runs. Unlike C/Python, you can't declare a variable inline in the middle of your code — all data is declared up front.
-- **PROCEDURE DIVISION** — the actual executable statements, similar to the body of `main()` in C. `STOP RUN` ends the program, like `return` from `main`.
+To read or change one entry, you point to it with an index:
 
-**Column rules (older/fixed format):** classic COBOL cares about column position — code typically starts at column 8+ (Area A for divisions/paragraph names, Area B for statements), and columns 1–6 are reserved for line numbers, column 7 for a comment marker (`*`). Modern compilers (GnuCOBOL, IBM Enterprise COBOL with `FREE` option) support free-format source that ignores this, but you'll see the column-aligned style constantly in real-world/legacy code, which is why the examples here follow it.
-
-## 2. Declaring variables
-
-Variables live in `WORKING-STORAGE SECTION`, each with a **level number**, a **name**, and a `PIC` (picture) clause describing its shape:
-
-```cobol
-       DATA DIVISION.
-       WORKING-STORAGE SECTION.
-       01  WS-CUSTOMER-NAME      PIC X(30).      *> 30-char text field
-       01  WS-AGE                PIC 9(3).       *> 3-digit unsigned number
-       01  WS-BALANCE            PIC S9(7)V99.   *> signed, 7 digits, 2 decimals
-       01  WS-ACTIVE-FLAG        PIC X VALUE "Y". *> single character, defaulted
+```
+MOVE 5 TO WS-IDX
+DISPLAY WS-CUST-NAME(WS-IDX)
 ```
 
-- `01` is a top-level item; you can nest fields under a group using higher numbers (`05`, `10`, etc. — see the group example below). Level numbers just express nesting, similar to a struct in C.
-- `PIC X(n)` = alphanumeric (text) field, `n` characters long.
-- `PIC 9(n)` = unsigned numeric with `n` digits. `PIC S9(n)` = signed numeric.
-- `V` marks an implied decimal point — it doesn't take up a storage byte, it just tells the compiler where the decimal point *would* go for arithmetic (so `S9(7)V99` holds values like `1234567.89` but stores it as a 9-digit run of bytes plus a sign).
-- Grouping fields into a record (like a C `struct`):
+Things to remember as a beginner:
 
-```cobol
-       01  WS-CUSTOMER-RECORD.
-           05  WS-CUST-ID        PIC 9(6).
-           05  WS-CUST-NAME      PIC X(30).
-           05  WS-CUST-BALANCE   PIC S9(7)V99.
+* Think of OCCURS as the COBOL word for "array."
+* The first entry is number one, not zero. This trips up almost everyone who learned another language first.
+* To step through every entry, you normally use `PERFORM VARYING`, which is COBOL's version of a counting loop.
+* Sometimes the number of entries changes at runtime. `OCCURS DEPENDING ON` lets a table grow or shrink based on the value of another field, instead of always being a fixed size.
+
+Tables show up almost immediately once a beginner moves past "hello world" programs, so this is genuinely one of the most important topics to learn early.
+
+---
+
+## 2. Level 88: Condition Names
+
+This one confuses nearly every new COBOL programmer, mostly because it looks like it should be a variable but is not.
+
+```
+01 WS-EOF             PIC X VALUE "N".
+   88 END-OF-FILE     VALUE "Y".
+   88 NOT-END-OF-FILE VALUE "N".
 ```
 
-You can refer to the whole group (`WS-CUSTOMER-RECORD`) or any individual field (`WS-CUST-NAME`) by name.
+A level 88 item does not hold its own storage. It is simply a name attached to a possible value of WS-EOF. Setting it and checking it looks like this:
 
-## 3. Initializing variables
+```
+SET END-OF-FILE TO TRUE
 
-As covered in `safe-cobol-programming.md`, COBOL does **not** guarantee zero/blank content unless you say so. Two ways to initialize:
-
-```cobol
-       01  WS-COUNT       PIC 9(4) VALUE ZERO.     *> set at compile time, once
-       01  WS-STATUS      PIC X    VALUE SPACE.
-       01  WS-TOTAL       PIC 9(9)V99 VALUE ZEROS.
+IF END-OF-FILE
+    DISPLAY "We reached the end of the file"
+END-IF
 ```
 
-`VALUE` sets the field's starting content whenever the program's storage is (re)initialized. For resetting an entire group record at runtime (e.g., inside a loop, between records), use `INITIALIZE` instead of listing every field by hand:
+Under the hood, `SET END-OF-FILE TO TRUE` just moves "Y" into WS-EOF, and `IF END-OF-FILE` just checks whether WS-EOF equals "Y". The condition name is a readability tool: instead of writing `IF WS-EOF = "Y"` everywhere, you give that comparison a plain English name once and reuse it. Production COBOL code uses this pattern constantly, because it makes long programs far easier to follow.
 
-```cobol
-       PROCEDURE DIVISION.
-           INITIALIZE WS-CUSTOMER-RECORD.
+---
+
+## 3. REDEFINES
+
+REDEFINES is one of COBOL's most distinctive features, and it often surprises programmers coming from other languages.
+
+```
+01 WS-DATE.
+   05 WS-DATE-TEXT PIC X(8).
+
+01 WS-DATE-PARTS REDEFINES WS-DATE.
+   05 WS-YEAR  PIC X(4).
+   05 WS-MONTH PIC X(2).
+   05 WS-DAY   PIC X(2).
 ```
 
-## 4. Basic statements: assigning, displaying, doing arithmetic
+Both `WS-DATE` and `WS-DATE-PARTS` point at the exact same bytes in memory. They are simply two different ways of describing the same storage area, one as a single eight character block and one as three separate pieces. Change one and the other changes too, because there is really only one piece of memory underneath.
 
-```cobol
-       PROCEDURE DIVISION.
-           MOVE "SMITH" TO WS-CUST-NAME.       *> assignment (see truncation warning below)
-           MOVE 42 TO WS-AGE.
+This comes up constantly when you need to:
 
-           DISPLAY "Customer name: " WS-CUST-NAME.  *> print to console/log
-           ACCEPT WS-AGE FROM SYSIN.                *> read a value in (from input stream)
+* Break a record apart into meaningful pieces (like splitting a date field into year, month, and day)
+* Work with binary record layouts
+* Read communication buffers
+* Handle VSAM records that are packed tightly together
 
-           ADD 1 TO WS-COUNT.
-           SUBTRACT 1 FROM WS-COUNT.
-           COMPUTE WS-TOTAL = WS-BALANCE * 1.05.     *> COMPUTE = general arithmetic expr.
+---
+
+## 4. USAGE: How Numbers Are Actually Stored
+
+A PIC clause describes the shape of a number, but not always how it is stored in memory. That is the job of USAGE.
+
+```
+PIC 9(5)                 (plain digits, stored as readable text)
+PIC 9(5) COMP             (a binary number, more compact)
+PIC S9(9)V99 COMP-3       (packed decimal, signed, with two decimal places)
 ```
 
-`MOVE` is the everyday assignment statement, `DISPLAY` is your `printf`/`console.log`, `ACCEPT` reads input. `COMPUTE` lets you write a normal-looking arithmetic expression instead of chaining `ADD`/`SUBTRACT`/`MULTIPLY`/`DIVIDE` verbs one at a time.
+A few plain language notes:
 
-### Conditionals
+* **DISPLAY** (the default) stores each digit as a normal readable character. It is easy to look at in a dump but takes more space.
+* **COMP** stores the number in binary, the same way most other languages store integers. It takes less space and math runs faster on it.
+* **COMP 3**, also called packed decimal, squeezes two digits into a single byte. It keeps exact decimal precision, which matters enormously for money.
 
-```cobol
-       PROCEDURE DIVISION.
-           IF WS-AGE >= 18
-               DISPLAY "Adult"
-           ELSE
-               DISPLAY "Minor"
-           END-IF.
+This last point explains why financial systems almost always use packed decimal for currency fields. Binary floating point numbers can introduce tiny rounding errors, which is unacceptable when the number represents a dollar amount. Packed decimal avoids that problem entirely while still saving space compared to plain DISPLAY digits.
 
-           EVALUATE WS-STATUS
-               WHEN "A"
-                   DISPLAY "Active"
-               WHEN "I"
-                   DISPLAY "Inactive"
-               WHEN OTHER
-                   DISPLAY "Unknown status"
-           END-EVALUATE.
+---
+
+## 5. Reference Modification (Substrings)
+
+This is COBOL's way of grabbing part of a text field, similar to slicing a string in Python or using memcpy in C.
+
+```
+MOVE WS-NAME(1:5) TO WS-FIRST
 ```
 
-`EVALUATE` is COBOL's `switch`/`match` statement.
+The format is `field(start position : length)`. So `WS-NAME(1:5)` means "starting at character one, take five characters." Position numbers start at one, just like with OCCURS.
 
-### Loops
+Reference modification became a standard part of the language with the COBOL 85 standard, and it is used heavily in modern COBOL for parsing fixed length records and pulling apart text fields without writing a separate subroutine for every case. One helpful way to picture it: think of a data field as a strip of paper and reference modification as telling COBOL exactly where to cut and how long a piece to keep.
 
-COBOL doesn't have a `for`/`while` keyword — looping is done with `PERFORM`:
+---
 
-```cobol
-       PROCEDURE DIVISION.
-           PERFORM VARYING WS-IDX FROM 1 BY 1 UNTIL WS-IDX > 10
-               DISPLAY "Iteration: " WS-IDX
-           END-PERFORM.
+## 6. STRING and UNSTRING
 
-           PERFORM UNTIL WS-EOF-FLAG = "Y"
-               *> read next record, set WS-EOF-FLAG when done
-               PERFORM READ-NEXT-RECORD
-           END-PERFORM.
+MOVE copies data, but it does not combine or split text. STRING and UNSTRING handle that.
+
+**STRING** joins several fields together into one:
+
+```
+STRING
+    FIRST-NAME
+    SPACE
+    LAST-NAME
+INTO FULL-NAME
+END-STRING
 ```
 
-`PERFORM VARYING` is a counted loop (like a `for`), `PERFORM UNTIL` is a condition-checked loop (like a `while`).
+**UNSTRING** does the opposite, breaking one field apart based on a delimiter:
 
-## 5. "Functions" — paragraphs, sections, and real subprograms
-
-COBOL has two different things that map onto "function," and it's worth knowing both:
-
-### 5.1 Paragraphs — named blocks you jump to with `PERFORM` (same program, same memory)
-
-This is the everyday equivalent of breaking code into local functions, but it's really more like a named label you can jump to — paragraphs don't take parameters or return values, they just share whatever variables are declared in `WORKING-STORAGE`:
-
-```cobol
-       PROCEDURE DIVISION.
-           PERFORM INITIALIZE-TOTALS.
-           PERFORM PROCESS-ALL-RECORDS.
-           PERFORM PRINT-REPORT.
-           STOP RUN.
-
-       INITIALIZE-TOTALS.
-           MOVE ZERO TO WS-TOTAL.
-
-       PROCESS-ALL-RECORDS.
-           PERFORM UNTIL WS-EOF-FLAG = "Y"
-               PERFORM READ-NEXT-RECORD
-           END-PERFORM.
-
-       READ-NEXT-RECORD.
-           READ CUSTOMER-FILE
-               AT END MOVE "Y" TO WS-EOF-FLAG
-               NOT AT END ADD 1 TO WS-COUNT
-           END-READ.
-
-       PRINT-REPORT.
-           DISPLAY "Total records: " WS-COUNT.
+```
+UNSTRING FULL-NAME
+    DELIMITED BY SPACE
+    INTO FIRST LAST
+END-UNSTRING
 ```
 
-Because everything's shared `WORKING-STORAGE`, there's no "passing arguments" — every paragraph can see and modify every variable, which is powerful but also why uncontrolled global-style state is a common source of COBOL bugs (a paragraph deep in the program accidentally clobbers a variable another part of the program still needed).
+These two statements come up constantly in business applications, anywhere names, addresses, or codes need to be combined or split apart.
 
-### 5.2 Subprograms — separate compiled units, called with `CALL`, with real parameters (this is closer to an actual "function")
+---
 
-A subprogram is its own compiled COBOL program with its own `PROCEDURE DIVISION`, but it declares a `LINKAGE SECTION` for the parameters it receives — this is the real parameter-passing mechanism:
+## 7. INSPECT
 
-```cobol
-      *> ---- CALLING PROGRAM ----
-       PROCEDURE DIVISION.
-           MOVE 100 TO WS-INPUT-VALUE.
-           CALL "CALCULATE-TAX" USING WS-INPUT-VALUE WS-RESULT.
-           DISPLAY "Tax: " WS-RESULT.
+INSPECT is COBOL's tool for examining and adjusting text, without fully rebuilding the field the way STRING does.
 
-      *> ---- SUBPROGRAM: CALCULATE-TAX.CBL ----
-       IDENTIFICATION DIVISION.
-       PROGRAM-ID. CALCULATE-TAX.
+Converting text to uppercase:
 
-       DATA DIVISION.
-       LINKAGE SECTION.
-       01  LS-INPUT-VALUE     PIC 9(7)V99.
-       01  LS-RESULT          PIC 9(7)V99.
-
-       PROCEDURE DIVISION USING LS-INPUT-VALUE LS-RESULT.
-           COMPUTE LS-RESULT = LS-INPUT-VALUE * 0.08.
-           GOBACK.
+```
+INSPECT WS-NAME
+    CONVERTING "abcdefghijklmnopqrstuvwxyz"
+               TO "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 ```
 
-- `LINKAGE SECTION` fields don't own their own storage — they're aliases pointing at whatever the caller passed in, similar to pass-by-reference parameters.
-- `PROCEDURE DIVISION USING ...` lists the parameters, in the same order the caller's `CALL ... USING` lists them.
-- `GOBACK` (or `EXIT PROGRAM`) returns control to the caller, roughly like `return`.
+INSPECT can also count how many times a character appears, or replace one character with another throughout a field. It is a common building block for cleaning up text data before further processing.
 
-This is the closer analogue to what you'd call a "function" in C — separately compiled, with real (if position-based, not named) parameters.
+---
 
-## 6. Importing shared code — the `COPY` statement
+## 8. Intrinsic Functions
 
-COBOL's version of `#include`/`import` is `COPY`, and it's almost always used for shared data structure definitions (called **copybooks**) rather than logic:
+Modern COBOL compilers include a set of built in functions, and beginners often do not realize they exist because older textbooks predate them.
 
-```cobol
-       DATA DIVISION.
-       WORKING-STORAGE SECTION.
-           COPY CUSTREC.
+```
+COMPUTE WS-LEN = FUNCTION LENGTH(WS-NAME)
+
+MOVE FUNCTION CURRENT-DATE TO WS-DATE
+
+MOVE FUNCTION UPPER-CASE(WS-NAME) TO WS-NAME
 ```
 
-If `CUSTREC` (a separate copybook file/member, typically named `CUSTREC.CPY` or a PDS member called `CUSTREC`) contains:
+These functions cover common string, numeric, and date operations that used to require a separate subprogram to accomplish. Learning even a handful of the common ones (LENGTH, UPPER CASE, CURRENT DATE, NUMVAL) will save a lot of code.
 
-```cobol
-       01  CUST-RECORD.
-           05  CUST-ID         PIC 9(6).
-           05  CUST-NAME       PIC X(30).
-           05  CUST-BALANCE    PIC S9(7)V99.
+---
+
+## 9. Scope Terminators
+
+Older COBOL used a period to end a block of logic, which caused a lot of subtle bugs because a misplaced period could silently end an IF statement early. Modern COBOL solves this with explicit scope terminators.
+
+Old style:
+
+```
+IF WS-AMOUNT > 100
+    DISPLAY "Large amount"
 ```
 
-then at compile time, the compiler literally pastes that text in-place — it's a textual copy/paste, not a module system with its own namespace like Python's `import`. This matters practically: if two copybooks declare a field with the same name, you'll get a conflict, and copybook changes require every program that copies it to be **recompiled**, not just relinked.
+Modern style:
 
-`COPY` is also used for shared SQL table definitions (a copybook containing the host-variable layout that matches a table), and for standard record layouts shared across many programs in the same shop — this is how large COBOL codebases avoid re-typing the same record structure in fifty different programs.
-
-## 7. Using SQL from COBOL
-
-As covered in more depth in `sql-injection-in-cobol.md`, SQL is embedded directly in the source between `EXEC SQL` and `END-EXEC`, and a **precompiler** (part of the DB2/Informix/Oracle toolchain) processes those blocks before the regular COBOL compiler ever sees the file.
-
-```cobol
-       DATA DIVISION.
-       WORKING-STORAGE SECTION.
-           EXEC SQL INCLUDE SQLCA END-EXEC.   *> standard status-communication area
-
-       01  WS-CUST-ID       PIC 9(6).
-       01  WS-CUST-NAME     PIC X(30).
-       01  WS-CUST-BALANCE  PIC S9(7)V99.
-
-       PROCEDURE DIVISION.
-           MOVE 100234 TO WS-CUST-ID.
-
-           EXEC SQL
-               SELECT CUST_NAME, CUST_BALANCE
-               INTO :WS-CUST-NAME, :WS-CUST-BALANCE
-               FROM CUSTOMER
-               WHERE CUST_ID = :WS-CUST-ID
-           END-EXEC.
-
-           EVALUATE SQLCODE
-               WHEN 0
-                   DISPLAY "Balance: " WS-CUST-BALANCE
-               WHEN 100
-                   DISPLAY "No matching customer"
-               WHEN OTHER
-                   DISPLAY "SQL error: " SQLCODE
-           END-EVALUATE.
+```
+IF WS-AMOUNT > 100
+    DISPLAY "Large amount"
+END-IF
 ```
 
-- `EXEC SQL INCLUDE SQLCA END-EXEC` pulls in the standard **SQL Communication Area**, whose `SQLCODE` field tells you whether the last SQL statement succeeded (`0`), found nothing (`100`), or failed (negative codes, each meaning something specific to the database).
-- A `:` prefix on a COBOL variable inside `EXEC SQL` (`:WS-CUST-ID`) marks it as a **host variable** — a bridge between COBOL storage and the SQL statement. This is the safe, parameterized form (see the SQL injection doc for what happens when programs instead build SQL as a raw string).
-- For statements returning multiple rows, you declare and step through a **cursor**:
+The same idea applies to other statements, each with its own closing keyword: `END-READ`, `END-STRING`, `END-EVALUATE`, `END-PERFORM`, `END-SEARCH`, `END-CALL`, and so on. Scope terminators were introduced with the COBOL 85 standard and make nested logic far easier to read correctly, since every block clearly shows where it ends.
 
-```cobol
-           EXEC SQL
-               DECLARE CUST-CURSOR CURSOR FOR
-               SELECT CUST_ID, CUST_NAME FROM CUSTOMER
-               WHERE CUST_BALANCE > 1000
-           END-EXEC.
+---
 
-           EXEC SQL OPEN CUST-CURSOR END-EXEC.
+## 10. SEARCH
 
-           PERFORM UNTIL SQLCODE NOT = 0
-               EXEC SQL
-                   FETCH CUST-CURSOR INTO :WS-CUST-ID, :WS-CUST-NAME
-               END-EXEC
-               IF SQLCODE = 0
-                   DISPLAY WS-CUST-ID " " WS-CUST-NAME
-               END-IF
-           END-PERFORM.
+Once you understand OCCURS, SEARCH is the natural next step: it looks through a table for a matching entry instead of you writing a manual loop.
 
-           EXEC SQL CLOSE CUST-CURSOR END-EXEC.
+```
+SEARCH CUSTOMER-TABLE
+    AT END
+        DISPLAY "Not found"
+    WHEN CUSTOMER-ID(IDX) = TARGET-ID
+        DISPLAY "Found"
+END-SEARCH
 ```
 
-`OPEN` starts the query, `FETCH` pulls one row at a time into host variables, `CLOSE` releases it — conceptually the same shape as iterating a database cursor/result set in any other language.
+There is also `SEARCH ALL`, which performs a binary search instead of checking every entry one at a time. Binary search is much faster on large tables, but it requires the table to already be sorted by the field you are searching on.
 
-## 8. Reading and writing files (the non-SQL data access path)
+---
 
-Plenty of COBOL still reads flat files instead of (or alongside) a database. You declare the file in `ENVIRONMENT DIVISION`/`FILE-CONTROL`, describe its record layout in `FILE SECTION`, then `OPEN`/`READ`/`WRITE`/`CLOSE` it:
+## 11. File Organizations: Sequential, Indexed, and Relative
 
-```cobol
-       ENVIRONMENT DIVISION.
-       INPUT-OUTPUT SECTION.
-       FILE-CONTROL.
-           SELECT CUSTOMER-FILE ASSIGN TO "CUSTOMER.DAT"
-               ORGANIZATION IS SEQUENTIAL
-               FILE STATUS IS WS-FILE-STATUS.
+New COBOL programmers are often surprised by how much thought goes into file handling. There are three major file organizations, each suited to a different access pattern:
 
-       DATA DIVISION.
-       FILE SECTION.
-       FD  CUSTOMER-FILE.
-       01  CUSTOMER-RECORD.
-           05  CUST-ID         PIC 9(6).
-           05  CUST-NAME       PIC X(30).
+* **Sequential**: Records are read in order, one after another, from start to finish. Good for processing an entire file, like a nightly batch job.
+* **Indexed** (often stored as VSAM KSDS on IBM mainframes): Records can be looked up directly by a key, similar to looking up a row in a database table by its primary key.
+* **Relative**: Records are accessed by their position number in the file, like looking up item number 42 directly.
 
-       WORKING-STORAGE SECTION.
-       01  WS-FILE-STATUS      PIC X(2).
+This is one of the reasons COBOL's file handling looks more elaborate than what you might see in a modern scripting language: the language was designed to work efficiently with large volumes of business data on physical storage, long before general purpose databases were common.
 
-       PROCEDURE DIVISION.
-           OPEN INPUT CUSTOMER-FILE.
-           IF WS-FILE-STATUS NOT = "00"
-               DISPLAY "Open failed: " WS-FILE-STATUS
-               STOP RUN
-           END-IF.
+---
 
-           READ CUSTOMER-FILE
-               AT END DISPLAY "No records"
-               NOT AT END DISPLAY CUST-NAME
-           END-READ.
+## 12. Fixed Length Records
 
-           CLOSE CUSTOMER-FILE.
+This idea is a major conceptual shift for anyone coming from JSON, XML, CSV, or general purpose objects.
+
+In most modern formats, a record can be almost any length, and the boundaries between fields are marked with punctuation like commas or quotes. COBOL usually does the opposite: every record is an exact number of bytes, and every field inside it occupies an exact position.
+
+```
+123456JOHN SMITH                  000012345
 ```
 
-(Full defensive handling of `FILE STATUS` is covered in `safe-cobol-programming.md`, Section 4.)
+There is no comma and no separator anywhere in that line. The program simply knows that characters one through six are the customer ID, the next thirty characters are the name, and so on, because the PIC clauses in the record layout define those exact positions and sizes. This is why so much COBOL code, and so much COBOL documentation, is concerned with precise record layouts: get one field's size wrong, and every field after it in the record will be misread.
 
-## 9. Compiling and running a COBOL program
+---
 
-This differs a lot depending on environment. Two common cases:
+## A note on "Functions" in older COBOL
 
-### 9.1 On a modern machine (GnuCOBOL, free/open-source)
+COBOL originally had no true language level functions the way C or Python do. The closest equivalent was a paragraph invoked with PERFORM, which behaves more like calling a piece of code inline than calling a separate function with its own return value. Later standards added two things that, together, cover most of what functions do in other languages:
 
-```bash
-# compile a standalone executable
-cobc -x -o hello hello.cbl
+* **Intrinsic functions**, built directly into the language (see section 8 above)
+* **Subprograms**, separate compiled units called with `CALL`, which can accept parameters and pass results back
 
-# run it
-./hello
-```
+Understanding this history helps explain why a lot of older COBOL codebases are organized the way they are: long programs built from many PERFORM paragraphs, with separate CALLed subprograms reserved for logic that truly needed to be reusable across different programs.
 
-`-x` tells GnuCOBOL to produce an executable (rather than a module/library), `-o` names the output file. This is the easiest way to try COBOL locally without a mainframe.
+---
 
-### 9.2 On an IBM mainframe (z/OS, the classic environment)
+## Summary
 
-There's no single "compile and run" command — instead you submit a **JCL job** that chains together separate steps: compile, link-edit (link the compiled object into an executable load module), then run:
-
-```jcl
-//COMPRUN  JOB (ACCT),'COMPILE AND RUN',CLASS=A,MSGCLASS=X
-//STEP1    EXEC PGM=IGYCRCTL           * the COBOL compiler
-//SYSIN    DD DSN=MY.SOURCE(HELLO),DISP=SHR
-//SYSLIN   DD DSN=&&OBJSET,DISP=(MOD,PASS),UNIT=SYSDA
-//STEP2    EXEC PGM=IEWL,COND=(5,LT,STEP1)   * link-editor
-//SYSLIN   DD DSN=&&OBJSET,DISP=(OLD,DELETE)
-//SYSLMOD  DD DSN=MY.LOADLIB(HELLO),DISP=SHR
-//STEP3    EXEC PGM=HELLO,COND=(5,LT,STEP2)  * run the program
-```
-
-If SQL (`EXEC SQL`) is embedded, there's an extra step before compilation: the **DB2 precompiler** strips out the `EXEC SQL` blocks, replaces them with generated `CALL` statements to the database runtime, and produces a "DBRM" (database request module) that gets bound to the database separately from the compile/link steps above.
-
-If this is running under **CICS** (the transaction-processing middleware used for online/interactive mainframe programs, as opposed to batch), there's a similar extra precompile step for `EXEC CICS` commands, and the program is invoked by typing its transaction ID at a terminal rather than being run directly.
-
-## 10. Putting it together — a small complete example
-
-```cobol
-       IDENTIFICATION DIVISION.
-       PROGRAM-ID. GREET-CUSTOMER.
-
-       DATA DIVISION.
-       WORKING-STORAGE SECTION.
-       01  WS-CUST-NAME       PIC X(30) VALUE SPACES.
-       01  WS-CUST-AGE        PIC 9(3)  VALUE ZERO.
-
-       PROCEDURE DIVISION.
-       MAIN-LOGIC.
-           DISPLAY "Enter customer name: ".
-           ACCEPT WS-CUST-NAME.
-
-           DISPLAY "Enter customer age: ".
-           ACCEPT WS-CUST-AGE.
-
-           PERFORM VALIDATE-AGE.
-           PERFORM GREET.
-
-           STOP RUN.
-
-       VALIDATE-AGE.
-           IF WS-CUST-AGE IS NOT NUMERIC OR WS-CUST-AGE > 150
-               DISPLAY "Invalid age, defaulting to 0"
-               MOVE ZERO TO WS-CUST-AGE
-           END-IF.
-
-       GREET.
-           IF WS-CUST-AGE >= 18
-               DISPLAY "Hello, " WS-CUST-NAME ". Welcome!"
-           ELSE
-               DISPLAY "Hello, " WS-CUST-NAME ". Please provide guardian consent."
-           END-IF.
-```
-
-This ties together: divisions, `WORKING-STORAGE` declarations with `VALUE` defaults, `ACCEPT`/`DISPLAY`, a validation paragraph (echoing the defensive habits from `safe-cobol-programming.md`), a conditional, and paragraph-based "functions" called with `PERFORM`.
-
-## Quick terminology cheat-sheet
-
-| Term | Rough equivalent |
-|---|---|
-| Division | Major section of the whole file (identification / environment / data / procedure) |
-| `WORKING-STORAGE SECTION` | Where all variables are declared |
-| `PIC` clause | Type declaration (`X` = text, `9` = number) |
-| `VALUE` clause | Initializer, like `= 0` at declaration |
-| Paragraph | Named block of statements, invoked with `PERFORM` — shares all program variables (no parameters) |
-| Subprogram + `CALL` | Separately compiled unit with real parameters via `LINKAGE SECTION` — closest thing to a "function" |
-| `COPY` | `#include`/`import` — textual copybook inclusion at compile time |
-| `EXEC SQL` / `END-EXEC` | Embedded SQL block, processed by a precompiler before the COBOL compiler |
-| Host variable (`:name`) | A COBOL variable referenced inside SQL — the safe, parameterized bridge to the database |
-| `SQLCODE` | Return/status code after any SQL statement — always check it |
-| `FILE STATUS` | Return/status code after any file operation — always check it |
-| JCL | Job Control Language — mainframe batch scripting, roughly like a shell script that chains compile/link/run steps |
+The original primer covered the basics well. These additions round it out with the features a new COBOL developer is almost guaranteed to run into once they start reading or maintaining real production code: arrays, condition names, REDEFINES, storage formats, string handling, functions, scope terminators, searching, file organizations, and the fixed length record model that shapes so much of how COBOL programs are written.
