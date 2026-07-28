@@ -1,6 +1,6 @@
 # Safe COBOL Programming: A Beginner's Guide to Defensive Coding
 
-You're right that the instinct transfers from C: COBOL is an old, low-level-ish language with very few automatic safety nets. It won't stop you from reading garbage, overflowing a field, or writing to a file that failed to open. It will just do exactly what you told it to, even if that's wrong. This guide walks through the main places that bites people, roughly in the order you'd hit them as a beginner.
+You're right that the instinct transfers from C: COBOL is an old language, fairly low level, with very few automatic safety nets. It won't stop you from reading garbage, overflowing a field, or writing to a file that failed to open. It will just do exactly what you told it to, even if that's wrong. This guide walks through the main places that bites people, roughly in the order you'd hit them as a beginner.
 
 ## 1. Declaring and initializing variables
 
@@ -10,16 +10,16 @@ In COBOL, all data is declared in the `WORKING-STORAGE SECTION` with a **level n
 
 ```cobol
 WORKING-STORAGE SECTION.
-01  WS-CUSTOMER-NAME     PIC X(30).   *> 30-character alphanumeric field
+01  WS-CUSTOMER-NAME     PIC X(30).   *> 30 character alphanumeric field
 01  WS-BALANCE            PIC 9(7)V99. *> 7 digits, implied 2 decimal places
-01  WS-COUNT              PIC 9(4).    *> 4-digit unsigned number
+01  WS-COUNT              PIC 9(4).    *> 4 digit unsigned number
 ```
 
-`PIC X` = alphanumeric/text, `PIC 9` = numeric digits, `PIC S9` = signed numeric, `V` = implied decimal point (not actually stored). Getting the picture clause wrong is like declaring the wrong type in C — the compiler won't catch a `PIC 9(4)` that's too small for the value you're about to put in it at runtime.
+`PIC X` = alphanumeric/text, `PIC 9` = numeric digits, `PIC S9` = signed numeric, `V` = implied decimal point (not actually stored). Getting the picture clause wrong is like declaring the wrong type in C: the compiler won't catch a `PIC 9(4)` that's too small for the value you're about to put in it at runtime.
 
 ### 1.2 Uninitialized fields are **not** guaranteed to be zero or space
 
-This is the big one, and it maps directly to your C intuition. Unless you give a field a `VALUE` clause, its starting content is **undefined** — it may contain leftover bytes from whatever was in that memory before, especially in reused storage.
+This is the big one, and it maps directly to your C intuition. Unless you give a field a `VALUE` clause, its starting content is **undefined**. It may contain leftover bytes from whatever was in that memory before, especially in reused storage.
 
 ```cobol
 01  WS-COUNT              PIC 9(4).          *> undefined content until first MOVE
@@ -28,10 +28,10 @@ This is the big one, and it maps directly to your C intuition. Unless you give a
 01  WS-TOTAL              PIC 9(9)V99 VALUE ZEROS.
 ```
 
-**Always add an explicit `VALUE` clause** to every working-storage item you'll read before you write to it, the same way you'd never trust an uninitialized `int` in C. This matters even more in COBOL because:
+**Always add an explicit `VALUE` clause** to every working storage item you'll read before you write to it, the same way you'd never trust an uninitialized `int` in C. This matters even more in COBOL because:
 
-- Programs are often re-entered/called repeatedly (batch loops, CICS transactions) without the runtime clearing storage between calls, so an "uninitialized" field can actually contain a stale value from the *previous* invocation.
-- Adding a field to a numeric computation while it holds garbage (non-numeric bytes in a numeric field) can cause an abend rather than just a wrong answer.
+- Programs are often run again or called repeatedly (batch loops, CICS transactions) without the runtime clearing storage between calls, so an "uninitialized" field can actually contain a stale value from the *previous* invocation.
+- Adding a field to a numeric computation while it holds garbage (bytes that are not numeric in a numeric field) can cause an abend rather than just a wrong answer.
 
 ```cobol
 *> Common source of bugs: forgetting to reset an accumulator between records
@@ -45,7 +45,7 @@ PROCESS-RECORD.
 
 ### 1.3 `INITIALIZE` resets a whole record, not just one field
 
-For group items (records made of several fields), use `INITIALIZE` rather than trying to `MOVE` blanks/zeros to each subordinate field by hand — it's less error-prone and automatically applies the right default (spaces for alphanumeric, zeros for numeric) per field:
+For group items (records made of several fields), use `INITIALIZE` rather than trying to `MOVE` blanks/zeros to each subordinate field by hand. It's less prone to error, and it automatically applies the right default (spaces for alphanumeric, zeros for numeric) per field:
 
 ```cobol
 01  WS-CUSTOMER-RECORD.
@@ -58,9 +58,9 @@ PROCEDURE DIVISION.
     *> WS-CUST-ID = 000000, WS-CUST-NAME = spaces, WS-CUST-BALANCE = 0000000.00
 ```
 
-## 2. `MOVE` is not just "assignment" — it can silently truncate
+## 2. `MOVE` is not just "assignment": it can silently truncate
 
-`MOVE` looks like `=` in C, but it doesn't behave like a wholesale copy — it fits the source into the destination's picture clause, truncating or padding as needed, **without warning you**.
+`MOVE` looks like `=` in C, but it doesn't behave like a wholesale copy. It fits the source into the destination's picture clause, truncating or padding as needed, **without warning you**.
 
 ```cobol
 01  WS-SHORT-NAME         PIC X(5).
@@ -68,10 +68,10 @@ PROCEDURE DIVISION.
 
 PROCEDURE DIVISION.
     MOVE WS-FULL-NAME TO WS-SHORT-NAME.
-    *> WS-SHORT-NAME now contains "CHRIS" — silently truncated, no error, no warning
+    *> WS-SHORT-NAME now contains "CHRIS", silently truncated, no error, no warning
 ```
 
-Numeric moves have the same trap, but on the *high-order* (left) side instead:
+Numeric moves have the same trap, but on the *high order* (left) side instead:
 
 ```cobol
 01  WS-BIG-NUMBER         PIC 9(9) VALUE 123456789.
@@ -79,14 +79,14 @@ Numeric moves have the same trap, but on the *high-order* (left) side instead:
 
 PROCEDURE DIVISION.
     MOVE WS-BIG-NUMBER TO WS-SMALL-NUMBER.
-    *> WS-SMALL-NUMBER = 6789 — the leading digits are silently dropped
+    *> WS-SMALL-NUMBER = 6789, the leading digits are silently dropped
 ```
 
 **Mitigation:** size destination fields generously and deliberately, and where a mismatch would be a real bug (not just harmless truncation), check lengths/values before moving, e.g. compare `FUNCTION LENGTH` of the source against the destination's defined size, or validate numeric ranges before assignment.
 
 ### 2.1 Mixing numeric and alphanumeric carelessly
 
-Moving alphanumeric data into a numeric field (or vice versa) doesn't do a type conversion the way you might expect — it moves byte-for-byte according to COBOL's rules, and if the bytes in a numeric field turn out not to be valid digits, arithmetic on that field can **abend the program** (a runtime crash), not just produce a wrong number:
+Moving alphanumeric data into a numeric field (or vice versa) doesn't do a type conversion the way you might expect. It moves byte by byte according to COBOL's rules, and if the bytes in a numeric field turn out not to be valid digits, arithmetic on that field can **abend the program** (a runtime crash), not just produce a wrong number:
 
 ```cobol
 01  WS-INPUT-FIELD        PIC X(4).       *> raw text from a screen or file
@@ -110,9 +110,9 @@ PROCEDURE DIVISION.
     END-IF.
 ```
 
-`IS NUMERIC` is one of the most important defensive checks in COBOL — use it on every field that came from outside the program (a screen, a file, a parameter) before you do arithmetic on it or embed it in something structured (including SQL — see the companion SQL-injection document).
+`IS NUMERIC` is one of the most important defensive checks in COBOL. Use it on every field that came from outside the program (a screen, a file, a parameter) before you do arithmetic on it or embed it in something structured, including SQL (see the companion SQL injection document).
 
-## 3. Arithmetic can overflow silently — use `ON SIZE ERROR`
+## 3. Arithmetic can overflow silently: use `ON SIZE ERROR`
 
 Just like unchecked integer overflow in C, `COMPUTE`/`ADD`/`SUBTRACT`/`MULTIPLY`/`DIVIDE` will happily overflow a field's picture clause and truncate the result unless you tell it to check:
 
@@ -138,9 +138,9 @@ Without `ON SIZE ERROR`, the result of an overflowing calculation is undefined/t
     END-IF.
 ```
 
-## 4. Never assume a file operation succeeded — check `FILE STATUS`
+## 4. Never assume a file operation succeeded: check `FILE STATUS`
 
-This is the direct COBOL analogue of checking a return code / `errno` after a C library call, and it's just as easy to skip and just as costly when you do. Every file gets its own two-character status field, checked after **every** `OPEN`, `READ`, `WRITE`, `REWRITE`, `DELETE`, `START`, and `CLOSE`:
+This is the direct COBOL analogue of checking a return code / `errno` after a C library call, and it's just as easy to skip and just as costly when you do. Every file gets its own two character status field, checked after **every** `OPEN`, `READ`, `WRITE`, `REWRITE`, `DELETE`, `START`, and `CLOSE`:
 
 ```cobol
 ENVIRONMENT DIVISION.
@@ -174,11 +174,12 @@ PROCEDURE DIVISION.
 
 Skipping this check is exactly like ignoring `fopen`'s `NULL` return in C and reading from the file handle anyway: the very next `READ`/`WRITE` against a file that never actually opened will either abend or silently do nothing useful, and you'll be debugging the *symptom* several statements later instead of the actual cause.
 
-Common status codes worth knowing: `00` success, `10` end-of-file reached, `22` duplicate key, `23` record not found, `35` file not found, `9x`/`3x` various environment-specific errors. Wrap them in `88`-level condition names (as above) so your `IF`/`EVALUATE` logic reads like English instead of magic two-character codes.
 
-## 5. Don't blindly trust received input — validate before use
+Common status codes worth knowing: `00` success, `10` end of file reached, `22` duplicate key, `23` record not found, `35` file not found, `9x`/`3x` various errors specific to the environment. Wrap them in `88` level condition names (as above) so your `IF`/`EVALUATE` logic reads like English instead of magic two character codes.
 
-Any data coming from outside the program's own logic — a screen field, a batch record, a parameter passed from another program, a database read — should be treated the way you'd treat data from `scanf`/`argv` in C: **not trusted until checked.**
+## 5. Don't blindly trust received input: validate before use
+
+Any data coming from outside the program's own logic, whether a screen field, a batch record, a parameter passed from another program, or a database read, should be treated the way you'd treat data from `scanf`/`argv` in C: **not trusted until checked.**
 
 ```cobol
 01  WS-INPUT-AGE          PIC X(3).     *> raw input, could be anything
@@ -192,7 +193,7 @@ PROCEDURE DIVISION.
             PERFORM REJECT-INPUT
         END-IF
     ELSE
-        DISPLAY "Non-numeric age entered"
+        DISPLAY "Age entered is not numeric"
         PERFORM REJECT-INPUT
     END-IF.
 ```
@@ -201,9 +202,9 @@ Checklist for anything received from outside the program:
 
 - **Type check**: `IS NUMERIC` / `IS ALPHABETIC` before treating a field as that type.
 - **Range check**: is the value plausible (age 0–150, not -4 or 9999)?
-- **Length/size check**: did the source actually provide as much data as you're about to read out of it, especially with variable-length records?
-- **Existence check**: for lookups (a customer ID, an account number), confirm a matching record was actually found before you use fields from it — don't assume the last successful read's data is still meaningful after a failed one.
-- **Never concatenate raw received input directly into something that will be interpreted later** — dynamically built SQL text being the classic case (see the companion `sql-injection-in-cobol.md` document), but the same logic applies to dynamically built file names, command strings, or report headers.
+- **Length/size check**: did the source actually provide as much data as you're about to read out of it, especially with variable length records?
+- **Existence check**: for lookups (a customer ID, an account number), confirm a matching record was actually found before you use fields from it. Don't assume the last successful read's data is still meaningful after a failed one.
+- **Never concatenate raw received input directly into something that will be interpreted later.** Dynamically built SQL text is the classic case (see the companion `sql-injection-in-cobol.md` document), but the same logic applies to dynamically built file names, command strings, or report headers.
 
 ## 6. Tables (arrays): check subscripts before you use them
 
